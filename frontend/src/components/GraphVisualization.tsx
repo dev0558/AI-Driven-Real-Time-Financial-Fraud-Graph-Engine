@@ -104,17 +104,19 @@ export default function GraphVisualization() {
 
     const options = {
       nodes: {
-        shape: 'dot',
+        shape: 'dot' as const,
         shadow: true,
       },
       edges: {
         smooth: {
-          type: 'continuous',
+          enabled: true,
+          type: 'continuous' as const,
+          roundness: 0.5,
         },
       },
       physics: {
         enabled: true,
-        solver: 'forceAtlas2Based',
+        solver: 'forceAtlas2Based' as const,
         forceAtlas2Based: {
           gravitationalConstant: -50,
           centralGravity: 0.01,
