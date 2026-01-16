@@ -1,20 +1,14 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import { Network, DataSet } from 'vis-network/standalone';
+import { getGraphData, GraphData, getBackendStatus } from '@/lib/api';
 
 interface GraphNode {
   id: string;
   label: string;
   type: 'account' | 'device' | 'ip' | 'merchant' | 'transaction';
   riskScore?: number;
-}
-
-interface GraphEdge {
-  from: string;
-  to: string;
-  label?: string;
-  amount?: number;
 }
 
 const nodeColors: Record<string, { background: string; border: string }> = {
@@ -25,57 +19,36 @@ const nodeColors: Record<string, { background: string; border: string }> = {
   transaction: { background: '#ec4899', border: '#db2777' },
 };
 
-// Generate mock graph data for demo
-function generateMockGraphData(): { nodes: GraphNode[]; edges: GraphEdge[] } {
-  const nodes: GraphNode[] = [
-    // Accounts
-    { id: 'acc-001', label: 'Account 001', type: 'account', riskScore: 0.8 },
-    { id: 'acc-002', label: 'Account 002', type: 'account', riskScore: 0.3 },
-    { id: 'acc-003', label: 'Account 003', type: 'account', riskScore: 0.9 },
-    { id: 'acc-004', label: 'Account 004', type: 'account', riskScore: 0.2 },
-    { id: 'acc-005', label: 'Account 005', type: 'account', riskScore: 0.7 },
-    // Devices (shared - indicating fraud ring)
-    { id: 'dev-001', label: 'Device 001', type: 'device' },
-    { id: 'dev-002', label: 'Device 002', type: 'device' },
-    // IPs
-    { id: 'ip-001', label: '192.168.1.1', type: 'ip' },
-    { id: 'ip-002', label: '10.0.0.55', type: 'ip' },
-    // Merchants
-    { id: 'merch-001', label: 'Merchant A', type: 'merchant' },
-    { id: 'merch-002', label: 'Merchant B', type: 'merchant' },
-  ];
-
-  const edges: GraphEdge[] = [
-    // Device sharing (fraud ring indicator)
-    { from: 'acc-001', to: 'dev-001', label: 'uses' },
-    { from: 'acc-003', to: 'dev-001', label: 'uses' },
-    { from: 'acc-005', to: 'dev-001', label: 'uses' },
-    { from: 'acc-002', to: 'dev-002', label: 'uses' },
-    { from: 'acc-004', to: 'dev-002', label: 'uses' },
-    // IP connections
-    { from: 'acc-001', to: 'ip-001', label: 'connects' },
-    { from: 'acc-003', to: 'ip-001', label: 'connects' },
-    { from: 'acc-002', to: 'ip-002', label: 'connects' },
-    // Transactions to merchants
-    { from: 'acc-001', to: 'merch-001', label: '$9,500', amount: 9500 },
-    { from: 'acc-003', to: 'merch-001', label: '$9,800', amount: 9800 },
-    { from: 'acc-005', to: 'merch-001', label: '$9,200', amount: 9200 },
-    { from: 'acc-001', to: 'acc-003', label: '$5,000', amount: 5000 },
-    { from: 'acc-003', to: 'acc-005', label: '$3,000', amount: 3000 },
-  ];
-
-  return { nodes, edges };
-}
-
 export default function GraphVisualization() {
   const containerRef = useRef<HTMLDivElement>(null);
   const networkRef = useRef<Network | null>(null);
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
+  const [graphData, setGraphData] = useState<GraphData | null>(null);
+  const [backendStatus, setBackendStatus] = useState<'connected' | 'disconnected' | 'loading'>('loading');
 
+  // Fetch graph data from API
+  const fetchGraphData = useCallback(async () => {
+    try {
+      const data = await getGraphData();
+      setGraphData(data);
+      const status = getBackendStatus();
+      setBackendStatus(status.available ? 'connected' : 'disconnected');
+    } catch (error) {
+      console.error('Error fetching graph data:', error);
+      setBackendStatus('disconnected');
+    }
+  }, []);
+
+  // Initial fetch
   useEffect(() => {
-    if (!containerRef.current) return;
+    fetchGraphData();
+  }, [fetchGraphData]);
 
-    const { nodes, edges } = generateMockGraphData();
+  // Render network when data changes
+  useEffect(() => {
+    if (!containerRef.current || !graphData) return;
+
+    const { nodes, edges } = graphData;
 
     const visNodes = new DataSet(
       nodes.map((node) => ({
@@ -152,12 +125,32 @@ export default function GraphVisualization() {
     return () => {
       networkRef.current?.destroy();
     };
-  }, []);
+  }, [graphData]);
 
   return (
     <div className="card h-full flex flex-col">
       <div className="card-header flex items-center justify-between">
-        <span>Fraud Ring Visualization</span>
+        <div className="flex items-center gap-2">
+          <span>Fraud Ring Visualization</span>
+          <span
+            className={`text-xs px-2 py-0.5 rounded ${
+              backendStatus === 'connected'
+                ? 'bg-green-500/20 text-green-400'
+                : backendStatus === 'disconnected'
+                ? 'bg-amber-500/20 text-amber-400'
+                : 'bg-slate-500/20 text-slate-400'
+            }`}
+          >
+            {backendStatus === 'connected' ? 'API' : backendStatus === 'disconnected' ? 'Demo' : '...'}
+          </span>
+          <button
+            onClick={fetchGraphData}
+            className="text-xs px-2 py-0.5 bg-slate-700 hover:bg-slate-600 rounded transition-colors"
+            title="Refresh graph data"
+          >
+            Refresh
+          </button>
+        </div>
         <div className="flex items-center gap-4 text-xs">
           <div className="flex items-center gap-1">
             <div className="w-3 h-3 rounded-full bg-blue-500"></div>

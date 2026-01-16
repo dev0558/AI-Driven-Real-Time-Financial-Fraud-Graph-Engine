@@ -1,10 +1,18 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { generateMockTransaction, generateMockFraudScore, Transaction, FraudScore } from '@/lib/api';
+import { useState, useEffect, useCallback } from 'react';
+import {
+  generateMockTransaction,
+  ingestTransaction,
+  getFraudScore,
+  getBackendStatus,
+  Transaction,
+  FraudScore,
+} from '@/lib/api';
 
 interface TransactionWithScore extends Transaction {
   score?: FraudScore;
+  isLive?: boolean; // True if from real backend
 }
 
 function RiskBadge({ level }: { level: string }) {
@@ -35,28 +43,61 @@ function formatTime(timestamp: string): string {
 export default function TransactionFeed() {
   const [transactions, setTransactions] = useState<TransactionWithScore[]>([]);
   const [isLive, setIsLive] = useState(true);
+  const [backendStatus, setBackendStatus] = useState<'connected' | 'disconnected' | 'checking'>('checking');
+
+  const processTransaction = useCallback(async (txn: Transaction) => {
+    try {
+      // Try to ingest to backend
+      const result = await ingestTransaction(txn);
+      const isLiveData = result.status !== 'mock';
+
+      // Get fraud score (will use real or mock based on backend availability)
+      const score = await getFraudScore(txn.txn_id);
+
+      setTransactions(prev => {
+        const updated = [{ ...txn, score, isLive: isLiveData }, ...prev];
+        return updated.slice(0, 50); // Keep last 50
+      });
+
+      // Update backend status
+      const status = getBackendStatus();
+      setBackendStatus(status.available ? 'connected' : 'disconnected');
+    } catch (error) {
+      console.error('Error processing transaction:', error);
+      setBackendStatus('disconnected');
+    }
+  }, []);
 
   useEffect(() => {
     if (!isLive) return;
 
-    // Simulate incoming transactions
+    // Generate and process transactions
     const interval = setInterval(() => {
       const newTxn = generateMockTransaction();
-      const score = generateMockFraudScore(newTxn.txn_id);
-
-      setTransactions(prev => {
-        const updated = [{ ...newTxn, score }, ...prev];
-        return updated.slice(0, 50); // Keep last 50
-      });
+      processTransaction(newTxn);
     }, 2000);
 
     return () => clearInterval(interval);
-  }, [isLive]);
+  }, [isLive, processTransaction]);
 
   return (
     <div className="card h-full flex flex-col">
       <div className="card-header flex items-center justify-between">
-        <span>Live Transactions</span>
+        <div className="flex items-center gap-2">
+          <span>Live Transactions</span>
+          <span
+            className={`text-xs px-2 py-0.5 rounded ${
+              backendStatus === 'connected'
+                ? 'bg-green-500/20 text-green-400'
+                : backendStatus === 'disconnected'
+                ? 'bg-amber-500/20 text-amber-400'
+                : 'bg-slate-500/20 text-slate-400'
+            }`}
+            title={backendStatus === 'connected' ? 'Connected to backend API' : 'Using demo mode (backend unavailable)'}
+          >
+            {backendStatus === 'connected' ? 'API' : backendStatus === 'disconnected' ? 'Demo' : '...'}
+          </span>
+        </div>
         <button
           onClick={() => setIsLive(!isLive)}
           className={`px-3 py-1 rounded text-sm ${

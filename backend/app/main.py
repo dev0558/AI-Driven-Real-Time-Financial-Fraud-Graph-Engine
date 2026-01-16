@@ -5,7 +5,7 @@ import logging
 
 from app.core.neo4j_client import neo4j_client
 from app.core.redis_client import redis_client
-from app.api.routes import health, ingest, score
+from app.api.routes import health, ingest, score, graph
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -45,6 +45,7 @@ app.add_middleware(
 app.include_router(health.router, tags=["Health"])
 app.include_router(ingest.router, prefix="/api/v1", tags=["Transactions"])
 app.include_router(score.router, prefix="/api/v1", tags=["Fraud Scoring"])
+app.include_router(graph.router, prefix="/api/v1", tags=["Graph"])
 
 
 @app.get("/")

@@ -1,5 +1,10 @@
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
+// Track backend availability to avoid repeated failed requests
+let backendAvailable: boolean | null = null;
+let lastHealthCheck = 0;
+const HEALTH_CHECK_INTERVAL = 10000; // 10 seconds
+
 export interface Transaction {
   txn_id: string;
   source_account: string;
@@ -39,6 +44,46 @@ export interface HealthStatus {
   model_loaded: boolean;
 }
 
+export interface GraphData {
+  nodes: {
+    id: string;
+    label: string;
+    type: 'account' | 'device' | 'ip' | 'merchant' | 'transaction';
+    riskScore?: number;
+  }[];
+  edges: {
+    from: string;
+    to: string;
+    label?: string;
+    amount?: number;
+  }[];
+}
+
+async function isBackendAvailable(): Promise<boolean> {
+  const now = Date.now();
+  if (backendAvailable !== null && now - lastHealthCheck < HEALTH_CHECK_INTERVAL) {
+    return backendAvailable;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3000);
+
+    const response = await fetch(`${API_URL}/health`, {
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+
+    backendAvailable = response.ok;
+    lastHealthCheck = now;
+    return backendAvailable;
+  } catch {
+    backendAvailable = false;
+    lastHealthCheck = now;
+    return false;
+  }
+}
+
 export async function checkHealth(): Promise<HealthStatus> {
   const response = await fetch(`${API_URL}/health`);
   if (!response.ok) throw new Error('Health check failed');
@@ -46,6 +91,12 @@ export async function checkHealth(): Promise<HealthStatus> {
 }
 
 export async function ingestTransaction(txn: Transaction): Promise<{ txn_id: string; status: string }> {
+  const available = await isBackendAvailable();
+  if (!available) {
+    // Return mock response when backend is unavailable
+    return { txn_id: txn.txn_id, status: 'mock' };
+  }
+
   const response = await fetch(`${API_URL}/api/v1/ingest`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -56,9 +107,43 @@ export async function ingestTransaction(txn: Transaction): Promise<{ txn_id: str
 }
 
 export async function getFraudScore(txnId: string): Promise<FraudScore> {
-  const response = await fetch(`${API_URL}/api/v1/score/${txnId}`);
-  if (!response.ok) throw new Error('Failed to get fraud score');
-  return response.json();
+  const available = await isBackendAvailable();
+  if (!available) {
+    // Return mock score when backend is unavailable
+    return generateMockFraudScore(txnId);
+  }
+
+  try {
+    const response = await fetch(`${API_URL}/api/v1/score/${txnId}`);
+    if (!response.ok) {
+      // Transaction might not exist yet (async processing), return mock
+      return generateMockFraudScore(txnId);
+    }
+    return response.json();
+  } catch {
+    return generateMockFraudScore(txnId);
+  }
+}
+
+export async function getGraphData(): Promise<GraphData> {
+  const available = await isBackendAvailable();
+  if (!available) {
+    return generateMockGraphData();
+  }
+
+  try {
+    const response = await fetch(`${API_URL}/api/v1/graph`);
+    if (!response.ok) {
+      return generateMockGraphData();
+    }
+    return response.json();
+  } catch {
+    return generateMockGraphData();
+  }
+}
+
+export function getBackendStatus(): { available: boolean | null; apiUrl: string } {
+  return { available: backendAvailable, apiUrl: API_URL };
 }
 
 // Generate mock data for demo purposes
@@ -116,4 +201,45 @@ export function generateMockFraudScore(txnId: string): FraudScore {
     model_version: 'v1.0.0',
     inference_time_ms: Math.round(Math.random() * 100 + 20),
   };
+}
+
+export function generateMockGraphData(): GraphData {
+  const nodes: GraphData['nodes'] = [
+    // Accounts
+    { id: 'acc-001', label: 'Account 001', type: 'account', riskScore: 0.8 },
+    { id: 'acc-002', label: 'Account 002', type: 'account', riskScore: 0.3 },
+    { id: 'acc-003', label: 'Account 003', type: 'account', riskScore: 0.9 },
+    { id: 'acc-004', label: 'Account 004', type: 'account', riskScore: 0.2 },
+    { id: 'acc-005', label: 'Account 005', type: 'account', riskScore: 0.7 },
+    // Devices (shared - indicating fraud ring)
+    { id: 'dev-001', label: 'Device 001', type: 'device' },
+    { id: 'dev-002', label: 'Device 002', type: 'device' },
+    // IPs
+    { id: 'ip-001', label: '192.168.1.1', type: 'ip' },
+    { id: 'ip-002', label: '10.0.0.55', type: 'ip' },
+    // Merchants
+    { id: 'merch-001', label: 'Merchant A', type: 'merchant' },
+    { id: 'merch-002', label: 'Merchant B', type: 'merchant' },
+  ];
+
+  const edges: GraphData['edges'] = [
+    // Device sharing (fraud ring indicator)
+    { from: 'acc-001', to: 'dev-001', label: 'uses' },
+    { from: 'acc-003', to: 'dev-001', label: 'uses' },
+    { from: 'acc-005', to: 'dev-001', label: 'uses' },
+    { from: 'acc-002', to: 'dev-002', label: 'uses' },
+    { from: 'acc-004', to: 'dev-002', label: 'uses' },
+    // IP connections
+    { from: 'acc-001', to: 'ip-001', label: 'connects' },
+    { from: 'acc-003', to: 'ip-001', label: 'connects' },
+    { from: 'acc-002', to: 'ip-002', label: 'connects' },
+    // Transactions to merchants
+    { from: 'acc-001', to: 'merch-001', label: '$9,500', amount: 9500 },
+    { from: 'acc-003', to: 'merch-001', label: '$9,800', amount: 9800 },
+    { from: 'acc-005', to: 'merch-001', label: '$9,200', amount: 9200 },
+    { from: 'acc-001', to: 'acc-003', label: '$5,000', amount: 5000 },
+    { from: 'acc-003', to: 'acc-005', label: '$3,000', amount: 3000 },
+  ];
+
+  return { nodes, edges };
 }
